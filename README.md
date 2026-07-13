@@ -50,6 +50,5 @@ Open the `.Rmd` file in RStudio and knit it — all packages used are
 loaded at the top (`psych`, `naniar`, `ggplot2`, `corrplot`, `dplyr`,
 `nnet`, `MASS`, `caret`). Needs `Hitters.csv` in the same folder.
 
-## Team
 
-Mazhar Can Muradoğlu, Berke Akseki, Efe Aydın
+
