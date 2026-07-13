@@ -1,0 +1,1150 @@
+---
+title: "ProjectWork_FenersiKennler"
+author: "Mazhar Can Muradoglu, Berke Akseki, Efe Aydin"
+output: html_document
+date: "2025-04-04"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(psych)
+library(naniar)
+library(ggplot2)  # Needed to customize themes
+library(corrplot)
+library(dplyr)
+library(nnet)
+library(MASS)
+library(caret)
+
+```
+
+# Part A) Formalizing the Multinomial Logistic Regression Model
+
+This project aims to predict the salary level of Major League Baseball
+players using performance statistics from the Hitters.csv dataset. We
+will build a multinomial logistic regression model to classify players
+into salary categories (LowSalary, MediumSalary, HighSalary) and
+evaluate the model using cross-validation. Multinomial logistic
+regression is used when the response variable $Y$ has more than two
+categories. In this section, we present the generic formulation of this
+model and explain how it differs from the binary logistic regression
+model.
+
+### Model Formulation
+
+Let $Y$ be a categorical response variable with $J$ distinct categories
+(e.g., LowSalary, MediumSalary, HighSalary) and let =
+($x_1, x_2, \dots, x_p$) denote the predictors. We choose one of the $J$
+categories (commonly the last one, $J$) as the reference category.
+
+For each non-reference category $j$ (with $j = 1, 2, \dots, J-1$), the
+model is defined by:
+
+$$
+\log \left(\frac{P(Y = j \mid \mathbf{x})}{P(Y = J \mid \mathbf{x})}\right) = \beta_{j0} + \beta_{j1}x_1 + \beta_{j2}x_2 + \cdots + \beta_{jp}x_p.
+$$
+
+From this, the probability of observing category $j$ is:
+
+$$
+P(Y = j \mid \mathbf{x}) = \frac{\exp\left(\beta_{j0} + \beta_{j1}x_1 + \cdots + \beta_{jp}x_p\right)}{1 + \sum_{l=1}^{J-1} \exp\left(\beta_{l0} + \beta_{l1}x_1 + \cdots + \beta_{lp}x_p\right)},
+$$
+
+for j = 1, 2, \dots, J-1, and the probability for the reference category
+$J$ is:
+
+$$
+P(Y = J \mid \mathbf{x}) = \frac{1}{1 + \sum_{l=1}^{J-1} \exp\left(\beta_{l0} + \beta_{l1}x_1 + \cdots + \beta_{lp}x_p\right)}.
+$$
+
+### Comparison with Binary Logistic Regression
+
+Binary logistic regression is used when the response variable has only
+two categories. Its equation is: $$
+\log \left(\frac{P(Y = 1 \mid \mathbf{x})}{1 - P(Y = 1 \mid \mathbf{x})}\right) = \beta_0 + \beta_1x_1 + \cdots + \beta_px_p.
+$$ Here, the coefficient $k$ represents the change in the log-odds of
+$Y = 1$ for a one-unit increase in $x_k$.
+
+Multinomial logistic regression extends binary logistic regression to
+handle a response variable with more than two categories. It constructs
+$J-1$ logit equations comparing each non-reference category to the
+reference category. The coefficients $\beta_j,_k$ represent the change
+in the log-odds of being in category $j$ (compared to the reference
+category) for a one-unit change in $x_k$.
+
+# Part B) Importing and Preprocessing the Hitters Data
+
+In this section, we import the Hitters dataset, inspect its structure,
+and perform some basic data preprocessing. We will:
+
+- Load the dataset. 
+- Report the number of observations (units) and variables
+(measurements). 
+- Check for and handle missing values. 
+- Standardize
+numeric predictors to ensure comparability.
+
+### Importing the Data
+
+```{r import-data}
+# Importing the Hitters dataset
+Hitters <- read.csv("Hitters.csv", header = TRUE)
+
+# Display the dimensions of the dataset: [number of rows, number of columns]
+dim(Hitters)
+```
+
+### Inspecting the Data
+
+```{r inspect-data}
+# Display the structure of the dataset to understand variable types and data organization
+str(Hitters)
+
+# Provide summary statistics for each variable
+summary(Hitters)
+```
+
+### Handling the Missing Values
+
+```{r missing-values}
+# Counting total missing values in the dataset
+total_missing <- sum(is.na(Hitters))
+total_missing
+```
+
+### Investigating the Missingness Pattern in the Target Variable
+
+Before handling the missing values, we need to assess whether they occur
+at random or if there is a systematic pattern. In this case, we have
+observed that the missing values appear only in the target variable.
+
+### Load the Raw Data
+
+```{r load-raw}
+# Load the raw Hitters dataset with missing values
+Hitters_raw <- read.csv("Hitters.csv", header = TRUE)
+
+# Check dimensions: total rows and columns
+dim(Hitters_raw)
+```
+
+### Visualize Missing Data with `naniar`
+
+```{r vis-miss, echo=TRUE, warning=FALSE, message=FALSE, fig.width=8, fig.height=4}
+
+
+vis_miss(Hitters_raw) +
+  theme(
+    axis.text.x = element_text(angle = 75, hjust = 0)
+  ) +
+  labs(
+    title = "Missingness in Hitters Dataset",
+  )
+```
+
+### Conclusion on Handling Missing Values
+
+Since:
+
+• The missing values occur only in the target variable, and
+
+• Our investigation shows no systematic bias in how the missing values
+are distributed (i.e., they appear to be Missing Completely At Random,
+MCAR),
+
+it is acceptable to remove these 58 observations (out of 317) from the
+analysis. Imputing the target variable is generally not recommended
+because it can introduce further bias.
+
+### Handling Missing Values
+
+```{r handle-missing}
+# Remove rows with any missing values
+Hitters_clean <- na.omit(Hitters)
+
+# Confirm new dimensions after removing missing values
+dim(Hitters_clean)
+```
+
+### Standardizing Numeric Predictors (z-score standardization)
+
+```{r stardarize}
+# Identify numeric columns in the cleaned dataset
+numeric_vars <- sapply(Hitters_clean, is.numeric)
+
+# Standardize the numeric predictors using scale()
+Hitters_clean[numeric_vars] <- scale(Hitters_clean[numeric_vars])
+
+# Check the updated summary to confirm that numeric variables now have a mean 0 and a s.d 1
+
+
+describe(Hitters_clean)
+```
+
+### Converting Character Columns to Factors
+
+Converting a variable to a factor in R means treating it as a
+categorical variable. Factors store categorical data along with the
+distinct levels (i.e., unique values) that the variable can take. This
+is important because many modeling functions in R (like multinomial
+logistic regression) need to know that a variable is categorical so they
+can automatically create dummy variables for each level.
+
+```{r convert-to-factor}
+# Convert character columns to factors
+Hitters_clean[sapply(Hitters_clean, is.character)] <- 
+    lapply(Hitters_clean[sapply(Hitters_clean, is.character)], as.factor)
+```
+
+# Part C) Creating the Categorical Response Variable
+
+In this section, we transform the continuous "Salary" variable into a
+categorical response variable. The project suggests using salary
+tertiles (three categories), but for the bonus, we will define four
+categories based on quartiles. This can be a finer approach in capturing
+differences in salary.
+
+The new variable, `SalaryLevel`, is created using the `cut()` function
+along with `quantile()` to set the breakpoints at the 0%, 25%, 50%, 75%,
+and 100% percentiles. We then label these four groups as follows:
+
+-   **Low:** Salaries in the bottom 25%.
+
+-   **Medium-Low:** Salaries between the 25th and 50th percentiles.
+
+-   **Medium-High:** Salaries between the 50th and 75th percentiles.
+
+-   **High:** Salaries in the top 25%.
+
+```{r create-salary-level, echo=TRUE}
+# Create SalaryLevel variable using quartile-based cutoffs (bonus approach)
+# Create a categorical SalaryLevel variable using quartiles on the cleaned dataset
+Hitters_clean$SalaryLevel <- cut(Hitters_clean$Salary, 
+                                 breaks = quantile(Hitters_clean$Salary, probs = c(0, 0.25, 0.5, 0.75, 1), na.rm = TRUE),
+                                 labels = c("Low", "Medium-Low", "Medium-High", "High"),
+                                 include.lowest = TRUE)
+
+# Display the distribution of the new SalaryLevel variable
+table(Hitters_clean$SalaryLevel)
+```
+
+# Part D) Visual Inspection & Identifying Relevant Variables
+
+This section outlines a thorough exploration of the Hitters dataset. Our
+goal is to understand the data’s structure, distribution, and
+relationships between variables. We follow these steps:
+
+```         
+•   Report summary statistics (means, standard deviations, quartiles, etc.)
+
+•   Visualize distributions using histograms, boxplots and bar charts.
+
+•   Analyze relationships with correlation matrices.
+
+•   Perform basic statistical tests (Chi-squared tests and t-tests) to compare groups.
+```
+
+### Data Import and Structure
+
+We begin by loading our cleaned dataset (Hitters_clean), which has been
+preprocessed (missing values removed, numeric variables standardized,
+and non-numeric variables converted to factors when appropriate).
+
+```{r load-data}
+str(Hitters_clean)
+```
+
+The str() output shows the structure of our dataset (number of
+observations, types of variables). This initial inspection confirms that
+our data is ready for further analysis. <br><br>
+
+### Salary Distribution and Key Statistics
+
+In the snippet below, we replicate the approach shown in the
+guidelines:\
+1. **Histogram** of Salary with overlaid lines for the median and mean.\
+2. **Summary Table** displaying key statistics (mean, standard
+deviation, min, and max).
+
+```{r salarylevel-barplot, echo=TRUE, fig.width=6, fig.height=4}
+
+# 1. Histogram of Salary
+hist(Hitters_clean$Salary,
+     main = "Salary",
+     xlab = "Salary",
+     col = "lavender",
+     breaks = 10)
+
+# Add vertical lines for the median (red) and mean (black)
+abline(v = median(Hitters_clean$Salary), col = "red", lwd = 3)
+abline(v = mean(Hitters_clean$Salary), col = "black", lwd = 3)
+
+# Add a legend
+legend("topright",
+       legend = c("median", "mean"),
+       lty = 1,
+       col = c("red", "black"))
+
+# 2. Summary Statistics Table
+summary_stats <- data.frame(
+  Mean     = c(mean(Hitters_clean$Salary), mean(Hitters_clean$PutOuts)),
+  sd       = c(sd(Hitters_clean$Salary), sd(Hitters_clean$PutOuts)),
+  Minimum  = c(min(Hitters_clean$Salary), min(Hitters_clean$PutOuts)),
+  Maximum  = c(max(Hitters_clean$Salary), max(Hitters_clean$PutOuts))
+)
+
+rownames(summary_stats) <- c("Salary", "PutOuts")
+summary_stats
+```
+
+<br><br>
+
+### Identifying Relevant Predictors via ANOVA Tests
+
+Since the target variable is now categorical (SalaryLevel), we use
+**ANOVA** to test if the means of continuous predictors differ
+significantly across salary groups.
+
+```{r anova-tests, echo=TRUE}
+# Identify numeric variables, excluding Salary
+numeric_vars <- setdiff(names(Hitters_clean)[sapply(Hitters_clean, is.numeric)], "Salary")
+
+# Perform ANOVA for each numeric variable against SalaryLevel
+anova_results <- lapply(numeric_vars, function(var) {
+  formula <- as.formula(paste(var, "~ SalaryLevel"))
+  aov_model <- aov(formula, data = Hitters_clean)
+  p_val <- summary(aov_model)[[1]][["Pr(>F)"]][1]
+  return(p_val)
+})
+
+# Combine results into a data frame
+anova_df <- data.frame(Variable = numeric_vars,
+                       p_value = unlist(anova_results))
+anova_df <- anova_df[order(anova_df$p_value), ]
+anova_df
+```
+
+Observing the **ANOVA** tests, we found that nearly all numeric
+predictors except Errors and Assists are statistically significant (p \<
+0.05).<br><br>
+
+### Assessing Multicollinearity: Correlation Matrix for Significant Predictors
+
+Highly correlated predictors may be redundant. We compute and visualize
+the correlation matrix for the significant predictors.
+
+```{r correlation-matrix, echo=TRUE, fig.width=7, fig.height=8}
+# Define significant predictors (based on ANOVA results)
+significant_vars <- c("CHits", "CRuns", "CAtBat", "CRBI", "Years", 
+                      "CWalks", "CHmRun", "Hits", "RBI", "Walks", 
+                      "AtBat", "Runs", "HmRun", "PutOuts")
+
+# Compute the correlation matrix for these variables
+corr_matrix <- cor(Hitters_clean[, significant_vars], use = "pairwise.complete.obs")
+round(corr_matrix, 2)
+```
+
+```{r corrplot, echo=TRUE, fig.width=7, fig.height=8}
+
+corrplot(corr_matrix, method = "color", tl.cex = 0.8, addCoef.col = "black")
+```
+
+### Correlation Plot Analysis
+
+1)  **Two Main Cluster of Variables**
+
+```         
+•   Career Statistics (“C” Variables):
+```
+
+Variables like CHits, CRuns, CAtBat, CRBI, CHmRun, CWalks, and Years are
+all highly correlated with each other (correlations often above 0.85).
+This makes intuitive sense: players with more career hits (CHits)
+typically have more career at-bats (CAtBat), more career runs (CRuns),
+and so on.
+
+```         
+•   Single-Season Statistics (1986 Season):
+```
+
+Variables such as Hits, AtBat, RBI, Runs, HmRun, and Walks also show
+moderate to strong correlations among themselves (e.g., Hits and AtBat
+around 0.80). This reflects the fact that better performance in one
+statistic during a single season often accompanies better performance in
+others.
+
+2)  **High Multicollinearity**
+
+Within each cluster, many variables have correlations well above 0.80 or
+0.90. Such high correlations imply multicollinearity, meaning these
+variables carry very similar information. For modeling, we generally do
+not want to include all of these highly correlated predictors at once,
+as it can destabilize coefficient estimates and inflate variance.
+
+3)  **PutOuts Stands Out**
+
+PutOuts is not strongly correlated with the other hitting or batting
+statistics, suggesting it might provide distinct information. If we want
+to capture fielding ability in our model, this variable could be worth
+exploring, as it does not overlap heavily with the others. <br><br> v
+\### Visualizing Relationships with Boxplots
+
+#### Boxplot for Years by Salary Level
+
+```{r boxplot-years, echo=TRUE, fig.width=6, fig.height=4}
+ggplot(Hitters_clean, aes(x = SalaryLevel, y = Years)) +
+  geom_boxplot(fill = "lightgreen", color = "black") +
+  labs(title = "Distribution of Years by Salary Level",
+       x = "Salary Level",
+       y = "Years in Major Leagues") +
+  theme_minimal()
+```
+
+<br><br> • **Overall Trend:** Players in higher salary categories tend
+to have more experience (higher “Years”).
+
+• **Distribution:** The “Low” salary group shows mostly negative values
+(below-average years), whereas the “High” salary group centers around
+positive values (above-average years).
+
+• **Interpretation:** This suggests that experience (time spent in the
+major leagues) strongly correlates with higher salaries. <br><br>
+
+#### Boxplot for CRBI by Salary Level
+
+```{r boxplot-crbi, echo=TRUE, fig.width=6, fig.height=4}
+ggplot(Hitters_clean, aes(x = SalaryLevel, y = CRBI)) +
+  geom_boxplot(fill = "lightblue", color = "black") +
+  labs(title = "Distribution of Career RBI by Salary Level",
+       x = "Salary Level",
+       y = "Career RBI") +
+  theme_minimal()
+```
+
+<br><br> • **Overall Trend:** The median CRBI increases notably from the
+“Low” to the “High” salary groups.
+
+• **Distribution:** The “High” salary group shows both a higher median
+and a wider spread, indicating that players with above-average career
+RBI totals are more likely to be in the higher salary brackets.
+
+• **Interpretation:** Offensive productivity, as measured by career
+runsbatted in, appears to be an important factor in salary
+determination. <br><br>
+
+#### Boxplot for PutOuts by Salary Level
+
+```{r boxplot-putouts, echo=TRUE, fig.width=6, fig.height=4}
+ggplot(Hitters_clean, aes(x = SalaryLevel, y = PutOuts)) +
+  geom_boxplot(fill = "lightcoral", color = "black") +
+  labs(title = "Distribution of PutOuts by Salary Level",
+       x = "Salary Level",
+       y = "PutOuts") +
+  theme_minimal()
+```
+
+<br><br> • **Overall Trend:** While there is an upward shift in median
+PutOuts from the “Low” to the “High” group, the separation is less
+dramatic than for Years or CRBI.
+
+• **Distribution:** The “High” group exhibits the largest variability,
+with some players having substantially higher PutOuts. This may reflect
+differences in defensive roles or positions (e.g., first basemen vs.
+outfielders).
+
+• **Interpretation:** PutOuts can still distinguish some of the
+higher-salary players—possibly those in positions that accrue more
+putouts—but the effect is not as strong as for offensive or experience
+metrics.<br><br>
+
+### Statictical Tests<br><br>
+
+#### Chi-Squared Test
+
+For categorical variables, we can perform a Chi-squared test to assess
+associations. For example, with `Division` variable:
+
+```{r chi-squared-Division, eval=TRUE}
+chisq_test <- chisq.test(table(Hitters_clean$SalaryLevel, Hitters_clean$Division))
+chisq_test
+```
+
+Since the p-value (≈ 0.061) is slightly above the conventional
+significance threshold of 0.05, we fail to reject the null hypothesis at
+the 5% level. This suggests that we do not have sufficient evidence to
+conclude there is a statistically significant association between
+SalaryLevel and Division. In other words, salary category and division
+membership appear to be independent at this level of significance.
+However, the p-value is close to 0.05, which indicates a **borderline**
+result.
+
+```{r chi-squared-NewLeague, eval=TRUE}
+chisq_test <- chisq.test(table(Hitters_clean$SalaryLevel, Hitters_clean$NewLeague))
+chisq_test
+```
+
+With a p-value of approximately 0.4229—well above the typical 0.05
+threshold—we fail to reject the null hypothesis. This indicates no
+statistically significant evidence of an association between a player’s
+salary category and their new league assignment. Put another way, being
+in League A or League N at the beginning of 1987 does not appear to be
+related to whether a player falls into the Low, Medium-Low, Medium-High,
+or High salary group.<br><br>
+
+#### t-Test
+
+We can compare the means of a continuous variable between two groups
+using a t-test. For instance, comparing `Hits` between two salary groups
+(Low vs. High):
+
+```{r t-test-Hits, eval=TRUE}
+# Subset the data into Low and High Salary groups based on SalaryLevel
+low_salary <- subset(Hitters_clean, SalaryLevel == "Low")
+high_salary <- subset(Hitters_clean, SalaryLevel == "High")
+
+# Perform a Welch Two Sample t-test on CHmRun between the two groups
+t_test_hits <- t.test(low_salary$Hits, high_salary$Hits)
+t_test_hits
+```
+
+1.  t-statistic: -6.8889
+2.  Degrees of Freedom: 115.56
+3.  p-value: 4.655e-10 (extremely small)
+4.  95% Confidence Interval: (-1.3034, -0.7857)
+
+Because the p-value is far below the conventional 0.05 threshold, we
+reject the null hypothesis of equal means. The negative confidence
+interval indicates that the mean `Hits` value in the Low Salary group is
+significantly lower than that of the High Salary group. In practical
+terms, this strongly suggests that players in the High Salary category
+have, on average, more hits than players in the Low Salary category. In
+conclusion, the t-test confirms a statistically significant difference
+in performance (as measured by Hits) between the lowest- and
+highest-paid players, aligning with the expectation that
+higher-performing players command higher salaries.
+
+We can further do another t-test with `CHmRun` variable between two
+salary groups (Low vs. High):
+
+```{r t-test-CHmRun, eval=TRUE}
+# Subset the data into Low and High Salary groups based on SalaryLevel
+low_salary <- subset(Hitters_clean, SalaryLevel == "Low")
+high_salary <- subset(Hitters_clean, SalaryLevel == "High")
+
+# Perform a Welch Two Sample t-test on CHmRun between the two groups
+t_test_chmrun <- t.test(low_salary$CHmRun, high_salary$CHmRun)
+t_test_chmrun
+```
+
+1.  t-statistic: -9.4076
+2.  Degrees of Freedom: 61.632
+3.  p-value: 1.583e-13 (extremely small)
+4.  95% Confidence Interval: (-1.727073, -1.121686)
+
+Since the p-value is far below the conventional threshold of 0.05, we
+reject the null hypothesis that there is no difference between the two
+groups. The negative confidence interval indicates that the average
+`CHmRun` for players in the Low Salary group is significantly lower than
+that for players in the High Salary group. This strongly suggests that
+players with higher career home run totals tend to belong to the High
+Salary category, underscoring the importance of offensive performance in
+salary determination.
+
+And lastly we double check the result we get from ANOVA Test with a
+t-test with variable `Assists`
+
+```{r t-test-Assists, eval=TRUE}
+# Subset the data into Low and High Salary groups based on SalaryLevel
+low_salary <- subset(Hitters_clean, SalaryLevel == "Low")
+high_salary <- subset(Hitters_clean, SalaryLevel == "High")
+
+# Perform a Welch Two Sample t-test on CHmRun between the two groups
+t_test_assists <- t.test(low_salary$Assists, high_salary$Assists)
+t_test_assists
+```
+
+1.  t-statistic: -0.8346
+2.  Degrees of Freedom: 122.94
+3.  p-value: 0.9725
+4.  95% Confidence Interval: (-0.3515640, 0.3394048)
+
+Because the p-value (≈ 0.97) is much higher than the conventional 0.05
+threshold, we fail to reject the null hypothesis. The confidence
+interval includes zero, indicating no statistically significant
+difference in the mean assists between the Low Salary and High Salary
+groups. Practically, this suggests that defensive performance as
+measured by assists does not differ meaningfully between these two
+salary categories, and hence may not be a strong determinant of salary
+level.<br><br>
+
+#### Density Plot
+
+In this density plot, we compare the distribution of `Runs` (the number
+of runs scored in the season) between two salary categories—Low Salary
+(red) and High Salary (blue). The dashed vertical lines represent each
+group’s mean `Runs` value.
+
+```{r denity-runs, echo=TRUE, fig.width=9, fig.height=6}
+# Create subsets for Low and High Salary groups based on SalaryLevel
+low_salary <- Hitters_clean %>% filter(SalaryLevel == "Low")
+high_salary <- Hitters_clean %>% filter(SalaryLevel == "High")
+
+# Plot the density for the Low Salary group for 'Runs'
+plot(density(low_salary$Runs),
+     main = "Density of Runs by Salary Level",
+     xlab = "Runs (Season Runs)",
+     col = "red",
+     lwd = 2,
+     ylim = c(0, max(density(low_salary$Runs)$y, density(high_salary$Runs)$y))
+)
+
+# Overlay the density for the High Salary group
+lines(density(high_salary$Runs), col = "blue", lwd = 2)
+
+# Add vertical dashed lines for the means of each group
+abline(v = mean(low_salary$Runs), col = "red", lwd = 2, lty = 2)
+abline(v = mean(high_salary$Runs), col = "blue", lwd = 2, lty = 2)
+
+# Add a legend to distinguish the groups
+legend("topright",
+       legend = c("Low Salary", "High Salary"),
+       col = c("red", "blue"),
+       lwd = 2)
+```
+
+1.  **Shift in Distributions**:
+
+The Low Salary group’s distribution is centered around a lower
+(negative) standardized `Runs` value, whereas the High Salary group’s
+distribution is shifted to the right (positive). This indicates that
+players in the High Salary group tend to score more runs on average.
+
+2.  **Differences in Means**:
+
+The dashed lines show a noticeable gap between the average Runs for Low
+Salary (red) and High Salary (blue). This gap suggests that higher run
+production is associated with higher pay.
+
+3.  **Overlap**:
+
+Despite some overlap in the two curves, the clear separation in their
+peaks and means reinforces that `Runs` is a meaningful performance
+metric related to salary level.
+
+Overall, the plot supports the idea that players who score more runs are
+more likely to fall into the High Salary category. This aligns with the
+broader notion that offensive performance is rewarded in player
+salaries.
+
+### Final Remarks on EDA
+
+We have explored both individual variable distributions (using summary
+statistics, histograms, and boxplots) and relationships between
+variables (using correlation matrices and statistical tests). Focus has
+been placed on metrics that are most relevant to understanding player
+performance and salary differences. This comprehensive EDA provides a
+solid foundation for subsequent modeling. It informs our decisions on
+which variables to include in a multinomial logistic regression and
+helps us understand potential issues like multicollinearity.
+
+# Part E) Multinomial Logistic Regression & Model Selection
+
+In this section, we fit a multinomial logistic regression model to
+predict SalaryLevel using the full set of predictors (excluding the
+original continuous Salary). We then apply model selection
+techniques—both forward and backward selection—using stepAIC() to
+identify a more parsimonious model. Model comparisons are made based on
+the Akaike Information Criterion (AIC).
+
+### Fitting the Full and Null Models
+
+```{r full-model, echo=TRUE, results='hide'}
+# Fit the full multinomial logistic regression model (exclude Salary since it was used to create SalaryLevel)
+full_model <- multinom(SalaryLevel ~ ., data = Hitters_clean[, !names(Hitters_clean) %in% "Salary"])
+```
+
+#### Full Model Summary
+
+```{r full-model-sum, echo=TRUE}
+summary(full_model)
+```
+
+```{r null-model, echo=TRUE, results='hide'}
+# Fit the null model (intercept only)
+null_model <- multinom(SalaryLevel ~ 1, data = Hitters_clean[, !names(Hitters_clean) %in% "Salary"])
+```
+
+#### Null Model Summary
+
+```{r null-model-sum, echo=TRUE}
+summary(null_model)
+```
+
+### Commentary on Full Model vs. Null Model<br><br>
+
+#### Null Model (SalaryLevel \~ 1)<br><br>
+
+• **Model Specification:** This model includes no predictors, only
+intercepts for each salary category (relative to a reference category,
+typically “Low”).
+
+• **Interpretation of Intercepts:** Each intercept represents the
+baseline log-odds of belonging to a particular salary category versus
+the reference category, without accounting for any performance or
+demographic variables.
+
+##### Fit Statistics:
+
+• **Residual Deviance:** 717.1267
+
+• **AIC:** 723.1267
+
+These values are relatively high because the model offers no explanatory
+power beyond the overall distribution of salary levels.<br><br>
+
+#### Full Model (SalaryLevel \~ .)<br><br>
+
+• **Model Specification:** This model includes all available predictors
+(e.g., AtBat, Hits, HmRun, Runs, RBI, etc.), excluding the continuous
+Salary variable (since it was used to derive SalaryLevel).
+
+• **Coefficient Estimates:** The output shows estimates for each salary
+category (e.g., Medium-Low, Medium-High, High) relative to the reference
+category (e.g., Low). A positive coefficient indicates that higher
+values of that predictor increase the log-odds of belonging to that
+salary category, whereas a negative coefficient indicates the opposite
+effect.
+
+##### Fit Statistics:
+
+• **Residual Deviance:** 390.6562
+
+• **AIC:** 510.6562
+
+These values are significantly lower than those of the null model,
+indicating that including all predictors substantially improves the
+model’s ability to predict salary levels.<br><br>
+
+#### Comparison and Next Steps<br><br>
+
+• **Improvement Over Null Model:**
+
+The drop in AIC from \~723 (null model) to \~510 (full model) shows a
+marked improvement in fit. This confirms that many of these variables
+(e.g., performance stats, years of experience) help distinguish salary
+categories.
+
+Overall, these results underscore the strong explanatory value of
+performance metrics and experience in determining salary categories,
+providing a solid foundation for model refinement and
+interpretation.<br><br>
+
+# Part f) Accuracy and Cross-Validation
+
+In this section, we define our classification error measure and then
+randomly select one of the four cross-validation methods based on the
+birthday seed. According to the instructions, we use the birthday
+20/03/2004 (friend’s name: Efe) as 20032004. We then implement the
+chosen method to estimate the test error (misclassification rate) of our
+multinomial model.
+
+### Defining the Error Measure
+
+Because we have a classification problem (salary levels as categories),
+a natural choice is the misclassification rate (or equivalently,<br>
+accuracy = 1 - misclassification rate).<br><br>
+
+**Misclassification Rate:**
+
+$$
+\text{Misclassification Rate} = \frac{\text{Number of Incorrect Predictions}}{\text{Total Number of Observations}}
+$$
+
+**Accuracy:**
+
+$$
+\text{Accuracy} = 1 - \text{Misclassification Rate} = \frac{\text{Number of Correct Predictions}}{\text{Total Number of Observations}}
+$$ <br><br> These metrics will help us evaluate how well our model
+predicts the correct salary categories.
+
+### Randomly Choosing the CV Method
+
+According to the assignment, we have four possible CV methods:
+
+```         
+1.  Vanilla validation set
+2.  LOO-CV (Leave-One-Out Cross-Validation)
+3.  K-fold CV (K = 5)
+4.  K-fold CV (K = 10)
+```
+
+We choose one randomly using our birthday seed.
+
+```{r choose-cv-method, echo=TRUE}
+# Friend's name: Efe Aydın
+# Birthday: 20/03/2004 -> 20032004
+set.seed(20032004)
+
+cv_methods <- c("1. Vanilla validation set",
+                "2. LOO-CV",
+                "3. K-fold CV (with K = 5)",
+                "4. K-fold CV (with K = 10)")
+
+chosen_method <- sample(cv_methods, 1)
+chosen_method
+```
+
+### Implementing 5-Fold Cross-Validation
+
+Since the chosen method is “3. K-fold CV (with K = 5)”, we use the caret
+package to perform 5-fold cross-validation on our multinomial logistic
+regression model. We exclude the original continuous Salary variable
+since SalaryLevel is our response.
+
+```{r cv-5fold, echo=TRUE, fig.width=7, fig.height=5}
+# Define a trainControl object for 5-fold cross-validation
+train_control <- trainControl(method = "cv", number = 5)
+
+# Set a seed for reproducibility of the training process
+set.seed(20032004)
+
+# Fit the multinomial logistic regression model using caret's train() function
+cv_fit <- train(
+  SalaryLevel ~ .,
+  data = Hitters_clean[, !names(Hitters_clean) %in% "Salary"],
+  method = "multinom",
+  trControl = train_control,
+  trace = FALSE
+)
+
+# Display the cross-validation results
+print(cv_fit)
+
+# Calculate accuracy and misclassification rate
+accuracy_5fold <- cv_fit$results$Accuracy[1]
+misclass_rate_5fold <- 1 - accuracy_5fold
+
+cat("\n5-Fold CV Accuracy:", accuracy_5fold, "\n")
+cat("5-Fold CV Misclassification Rate:", misclass_rate_5fold, "\n")
+```
+
+The second CV we selected to imply is the “vanilla” validation approach
+(a single train-test split) to evaluate the multinomial logistic
+regression model. This approach splits the data (e.g., 80/20), fits the
+model on the training set, and then computes the misclassification rate
+on the test set.
+
+```{r vanilla-cs, echo=TRUE, fig.width=7, fig.height=5}
+# Set seed for reproducibility
+set.seed(20032004)
+
+# Create an 80/20 split using caret's createDataPartition
+trainIndex <- createDataPartition(Hitters_clean$SalaryLevel, p = 0.8, list = FALSE)
+trainData <- Hitters_clean[trainIndex, ]
+testData  <- Hitters_clean[-trainIndex, ]
+
+# Fit the multinomial logistic regression model on the training set
+# Exclude the continuous 'Salary' variable
+model_vanilla <- multinom(SalaryLevel ~ ., data = trainData[, !names(trainData) %in% "Salary"], trace = FALSE)
+
+# Predict the SalaryLevel on the test set
+predictions <- predict(model_vanilla, newdata = testData)
+
+# Calculate accuracy and misclassification rate
+accuracy_val <- mean(predictions == testData$SalaryLevel)
+misclass_val <- 1 - accuracy_val
+
+cat("Vanilla CV Accuracy:", accuracy_val, "\n")
+cat("Vanilla CV Misclassification Rate:", misclass_val, "\n")
+```
+
+### Commentary on 5-Fold CV vs. Vanilla Validation<br><br>
+
+##### 1. Overall Results
+
+**5-Fold CV:**
+
+• Accuracy: \~0.56
+
+• Misclassification Rate: \~0.44
+
+**Vanilla Validation (80/20 split):**
+
+• Accuracy: \~0.7
+
+• Misclassification Rate: \~0.3<br><br>
+
+##### 2. Possible Reasons for the Difference
+
+**Sample Variability:**
+
+• The vanilla validation approach relies on a single random train-test
+split. Depending on which observations end up in the training vs. test
+sets, the resulting accuracy can vary. If the test set happens to be
+“easier” to classify, the model may appear to perform better.
+
+**Multiple Folds in CV:**
+
+• The 5-fold cross-validation approach partitions the data into five
+subsets, using each subset as a test set once. This typically provides a
+more stable estimate of the model’s generalization performance, as it
+reduces variance in the performance metric compared to a single
+split.<br><br>
+
+##### 3. Interpretation & Practical Implications
+
+**Vanilla CV (80/20) Pros and Cons:**
+
+• **Pros:** Simple and fast to implement.
+
+• **Cons:** Highlydependent on the particular split, so the result may
+not generalize well.
+
+**5-Fold CV Pros and Cons:**
+
+• **Pros:** More robust estimate of predictive performance since it
+averages results across multiple splits.
+
+• **Cons:** Computationally more expensive than a single train-test
+split.<br><br>
+
+##### 4. Which Result to Trust?
+
+**Stability vs. Luck:**
+
+• The 5-fold CV metric is often preferred as it mitigates the “luck of
+the draw” in train-test splitting.
+
+• A single train-test split (vanilla) may overestimate or underestimate
+performance if the data split is not representative.<br><br>
+
+##### 5. Conclusion
+
+• **The higher accuracy (70%)** observed in the vanilla validation may
+be partly due to a favorable split.
+
+• **The 5-fold CV accuracy (56%)** is likely a more conservative and
+robust estimate of how well the model would perform on truly unseen
+data.
+
+• Ultimately, both methods show that the multinomial logistic regression
+model has meaningful predictive capability, but cross-validation gives a
+more stable, generalizable assessment of its performance.<br><br>
+
+# Part g) Identifying a Better Model with Lower Test Error
+
+The full multinomial logistic regression model (using all predictors)
+may include irrelevant or redundant variables. In this section, we
+identify a more parsimonious model with a lower test error using forward
+and backward selection via the stepAIC() function from the MASS package.
+We then evaluate the selected model using 5-fold cross-validation.
+
+### Forward Selection
+
+We start with the null model and add predictors step-by-step, choosing
+the predictor that most improves the model (i.e. reduces AIC).
+
+```{r forward-selection, echo=TRUE, results='hide'}
+forward_model <- stepAIC(null_model, 
+                         scope = list(lower = null_model, upper = full_model), 
+                         direction = "forward")
+```
+
+#### Final Forward Selection Model:
+
+```{r forward-model, echo=TRUE}
+summary(forward_model)
+```
+
+### Backward Selection
+
+We also perform backward selection, starting with the full model and
+removing the least significant predictor at each step based on AIC.
+
+```{r backward-selection, echo=TRUE, results='hide'}
+backward_model <- stepAIC(full_model, direction = "backward")
+
+```
+
+#### Final Backward Selection Model:
+
+```{r backward-model, echo=TRUE}
+summary(backward_model)
+```
+
+### Summary of Model Results<br><br>
+
+#### Forward Selection<br><br>
+
+**1. Process**:
+
+• Started from the null model (SalaryLevel \~ 1) and added predictors
+step by step.
+
+• At each step, the predictor that most reduced the AIC was added, until
+no further improvement was found.
+
+**2. Final Model & AIC**:
+
+• The final forward model includes a subset of predictors (e.g., CRuns,
+AtBat, PutOuts, Years, etc.).
+
+• The AIC of this final model is \~484.86.
+
+**3. Interpretation**:
+
+• Each selected predictor meaningfully contributes to distinguishing
+salary levels.
+
+• Positive coefficients indicate that as the predictor increases, the
+log-odds of being in a higher salary category (vs. the reference) also
+increase; negative coefficients do the opposite.
+
+• Because the forward model includes fewer variables than the full
+model, it is typically more parsimonious while still retaining good
+predictive power.<br><br>
+
+#### Backward Selection<br><br>
+
+**1. Process**:
+
+• Started from the full model (with all predictors) and iteratively
+removed the least significant predictor (or the one whose removal best
+improved the AIC).
+
+• This continued until no further improvement in AIC was possible.
+
+**2. Final Model & AIC**:
+
+• The final backward model retains a different subset of predictors
+(e.g., AtBat, Hits, Runs, Walks, Years, etc.).
+
+• Its AIC is \~482.84, which is marginally lower than the forward
+model’s AIC of \~484.86.
+
+**3. Interpretation**:
+
+• This final subset represents predictors that the backward procedure
+deemed most significant from the full set.
+
+• While it may include different (or more) variables than the forward
+model, the lower AIC indicates it may be more optimal in balancing model
+fit and complexity compared to the forward model.<br><br>
+
+Overall, the backward selection model appears to be more parsimonious
+and has a slighly better AIC than the backward selection model.
+Therefore, it is likely the preferred choice for predicting SalaryLevel.<br><br>
+
+### Cross Validation
+
+We have  obtained a backward-selected multinomial logistic regression model stored as `backward_model` (fitted with multinom() from the nnet package), we now evaluate its predictive performance using:
+
+•	**5-Fold Cross-Validation**
+
+•	**Vanilla Validation (80/20 train-test split)**
+
+#### 5-Fold Cross-Validation
+
+```{r cv-5fold-backward, echo=TRUE, fig.width=7, fig.height=5}
+# Extract the formula from the selected model
+selected_formula <- formula(backward_model)
+
+# Define trainControl for 5-fold cross-validation
+train_control <- trainControl(method = "cv", number = 5)
+
+# Set a seed for reproducibility
+set.seed(20032004)
+
+# Train the selected model using caret
+cv_fit_selected <- train(selected_formula,
+                         data = Hitters_clean[, !names(Hitters_clean) %in% "Salary"],
+                         method = "multinom",
+                         trControl = train_control,
+                         trace = FALSE)
+
+# Display the cross-validation results
+print(cv_fit_selected)
+
+# Calculate accuracy and misclassification rate
+accuracy_selected <- cv_fit_selected$results$Accuracy[1]
+misclass_rate_selected <- 1 - accuracy_selected
+
+cat("\n5-Fold CV Accuracy of Backward Model:", accuracy_selected, "\n")
+cat("5-Fold CV Misclassification Rate of Backward Model:", misclass_rate_selected, "\n")
+```
+
+
+```{r vanilla-backward, echo=TRUE, fig.width=7, fig.height=5}
+# Set seed for reproducibility
+set.seed(20032004)
+
+# Create an 80/20 split
+trainIndex <- createDataPartition(Hitters_clean$SalaryLevel, p = 0.8, list = FALSE)
+trainData <- Hitters_clean[trainIndex, ]
+testData  <- Hitters_clean[-trainIndex, ]
+
+# Fit the selected model on the training set using the final formula from the selected model
+selected_formula <- formula(backward_model)
+model_vanilla_selected <- multinom(selected_formula, data = trainData[, !names(trainData) %in% "Salary"], trace = FALSE)
+
+# Predict on the test set
+predictions_selected <- predict(model_vanilla_selected, newdata = testData)
+
+# Calculate accuracy and misclassification rate
+accuracy_val_selected <- mean(predictions_selected == testData$SalaryLevel)
+misclass_val_selected <- 1 - accuracy_val_selected
+
+cat("Vanilla CV (80/20) Accuracy for Backward Model:", accuracy_val_selected, "\n")
+cat("Vanilla CV Misclassification Rate for Backward Model:", misclass_val_selected, "\n")
+```
+
+### Commentary on Model Performance<br><br>
+	
+#### 1.	Full Model Performance:
+	
+**5-Fold CV:**
+
+•	Accuracy: **58.76%**
+
+•	Misclassification Rate: **41.24%**
+
+The 5-fold cross-validation for the full model indicates that, on average, about 58.76% of cases are correctly classified, while roughly 41.24% are misclassified. This reflects the performance when all available predictors are used, even if some may be redundant or less informative.
+
+**Vanilla CV (80/20 Split):**
+
+•	Accuracy: **70%**
+
+•	Misclassification Rate: **30%**
+
+With a single 80/20 split, the full model shows a higher accuracy of 70%, likely due to the specifics of the split. However, this method is more sensitive to the particular partition used.<br><br>
+
+#### 2.	Backward Model Performance:
+
+**5-Fold CV:**
+
+•	Accuracy: **61.79%**
+
+•	Misclassification Rate: **38.21%**
+
+After applying backward selection, the 5-fold CV accuracy improves to about 61.79%, reducing the misclassification rate to 38.21%. This suggests that eliminating less relevant predictors enhances the model’s ability to generalize, resulting in more consistent performance across folds.
+
+**Vanilla CV (80/20 Split):**
+
+•	Accuracy: **74%**
+
+•	Misclassification Rate: **26%**
+
+Similarly, the backward-selected model achieves 74% accuracy on the 80/20 split, with a misclassification rate of **26%**, indicating better performance compared to the full model on this validation method as well.<br><br>
+
+#### 3.	Overall Comparison and Interpretation:
+
+**Performance Improvement:**
+
+The backward selection model consistently outperforms the full model on both validation methods. The accuracy improves by roughly 3 percentage points in the 5-fold CV (from 58.76% to 61.79%) and by 4 percentage points in the vanilla CV (from 70% to 74%). This reduction in misclassification rates (from 41.24% to 38.21% in 5-fold CV and from 30% to 26% in vanilla CV) suggests that the removal of redundant or irrelevant predictors results in a model that is better at distinguishing between the salary categories.
+
+**Cross-Validation Insights:**
+
+While the vanilla CV results are generally higher—possibly due to a favorable train-test split—the 5-fold CV offers a more robust and less variable performance estimate by averaging over multiple splits. The consistent improvement seen in both validation schemes confirms the benefit of model selection.<br><br>
+
+### Conclusion:
+Overall, these findings underscore the advantage of applying backward selection. By reducing model complexity and avoiding overfitting, the backward model demonstrates improved predictive accuracy and lower error rates. This makes it a more desirable choice for predicting individual salary levels.
